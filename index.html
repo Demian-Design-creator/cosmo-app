@@ -67,10 +67,10 @@
     overscroll-behavior-y: contain;           /* 引っぱり更新・親スクロール連鎖を抑制 */
     -webkit-overflow-scrolling: touch;        /* iOSの慣性スクロール */
   }
-  nav, .log, .bottom-tabs { -webkit-overflow-scrolling: touch; }
+  nav, .bottom-tabs { -webkit-overflow-scrolling: touch; }
   /* 数値は桁揃え（tabular-nums）を全体既定にし、値の跳ねを防ぐ */
   .value, .nums, .cosmo-card-value, .foc-countdown, .tier-star, .mcos-card-value,
-  .dq-min, .log-time, .unlock-progress { font-variant-numeric: tabular-nums; }
+  .dq-min, .unlock-progress { font-variant-numeric: tabular-nums; }
   /* ドット書体：大きな数値とセクション見出しにのみ適用（本文には使わない） */
   header h1, .cosmo-card-value, .mcos-card-value, .foc-countdown, .tier-star,
   .value { font-family: var(--dot); }
@@ -224,14 +224,14 @@
     box-shadow: var(--glow);
   }
 
-  /* ===== 3カラムHUDレイアウト ===== */
+  /* ===== 2カラムHUDレイアウト（COSMO LOGカラムは整理で廃止） ===== */
   .hud {
     display: grid;
-    grid-template-columns: 280px minmax(0, 1fr) 320px;
-    grid-template-areas: "left main log";
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-areas: "left main";
     gap: 14px;
     padding: 16px 18px;
-    max-width: 1480px;
+    max-width: 1280px;
     margin: 0 auto;
     align-items: start;
     position: relative;
@@ -239,7 +239,6 @@
   }
   .side-left { grid-area: left; display: grid; gap: 14px; }
   .hud > main { grid-area: main; min-width: 0; }
-  .side-right { grid-area: log; }
 
   /* ===== パネル（半透明ガラス＋発光枠） ===== */
   .panel {
@@ -550,36 +549,6 @@
     margin-bottom: 6px;
   }
   .focus-head span:last-child { color: var(--cyan-hi); text-shadow: 0 0 6px rgba(245, 245, 245, .5); }
-
-  /* ===== SYSTEM LOG（右カラム） ===== */
-  .log {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    max-height: 72vh;
-    overflow-y: auto;
-  }
-  .log-entry {
-    display: grid;
-    grid-template-columns: auto auto 1fr;
-    gap: 8px;
-    align-items: baseline;
-    padding: 6px 9px;
-    background: rgba(8, 16, 30, .45);
-    border-left: 2px solid var(--line);
-    animation: logIn .2s ease-out;
-  }
-  @keyframes logIn { from { opacity: 0; transform: translateX(8px); } }
-  .log-time { font-family: var(--mono); font-size: 10px; color: var(--muted); }
-  .log-tag { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; color: var(--cyan); }
-  .log-msg { font-size: 11px; overflow-wrap: anywhere; color: var(--text); }
-  .log-entry.done { border-left-color: var(--green); }
-  .log-entry.done .log-tag { color: var(--green); }
-  .log-entry.del { border-left-color: var(--red); }
-  .log-entry.del .log-tag { color: var(--red); }
-  .log-entry.info { border-left-color: rgba(117, 144, 173, .5); }
-  .log-entry.info .log-tag { color: var(--muted); }
 
   /* ===== Docs (ARCHIVE) ===== */
   .doc-list-item { cursor: pointer; }
@@ -940,9 +909,6 @@
     text-shadow: 0 0 6px rgba(158, 232, 168, .5);
   }
   /* 状態変化ログの色分け */
-  .log-entry.lock { border-left-color: var(--cyan); }
-  .log-entry.run { border-left-color: var(--yellow); }
-  .log-entry.run .log-tag { color: var(--yellow); }
 
   /* ===== 共通：プレースホルダ（BOSS/ANALYSIS） ===== */
   .placeholder-slot { text-align: center; padding: 28px 12px; color: var(--text-dim); line-height: 1.8; }
@@ -1088,16 +1054,14 @@
   body.mode-mobile header { padding-top: calc(14px + env(safe-area-inset-top)); }
   body.mode-mobile .hud {
     grid-template-columns: 1fr;
-    grid-template-areas: "main" "left" "log";
+    grid-template-areas: "main" "left";
     max-width: none;
     padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); /* ボトムバー分の余白 */
   }
   /* モバイルは「アクティブなビュー」だけを見せる（asideはグループ別に出し分け） */
   body.mode-mobile .side-left,
-  body.mode-mobile .side-right { display: none; }
+
   body.mode-mobile.mg-today .side-left { display: grid; }   /* TODAYはダッシュボード要約を出す */
-  body.mode-mobile.mg-sys .side-right { display: block; }    /* LOGはSYS配下 */
-  body.mode-mobile .log { max-height: none; }
   /* トップnavはSYSグループ内でのみ表示（Task/KPI/Skill/Archiveの切替用） */
   body.mode-mobile #nav { display: none; }
   body.mode-mobile.mg-sys #nav { display: flex; }
@@ -1184,12 +1148,12 @@
     text-shadow: none;
   }
   /* 見出し・ラベル・数値の字間と桁揃えを最終統一 */
-  .panel h2, nav button, .dq-mode-btn, .mode-btn, .sub-nav button, .st, .log-tag {
+  .panel h2, nav button, .dq-mode-btn, .mode-btn, .sub-nav button, .st {
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
   .value, .nums, .cosmo-card-value, .mcos-card-value,
-  .foc-countdown, .tier-star, .dq-min, .log-time { font-variant-numeric: tabular-nums; }
+  .foc-countdown, .tier-star, .dq-min { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -1243,16 +1207,12 @@
       <ul class="list" id="dashTasks"></ul>
     </div>
     <div class="panel">
-      <h2>PROGRESS</h2>
-      <div id="dashKpis"></div>
-    </div>
-    <div class="panel">
       <h2>STATS SUMMARY</h2>
       <div class="stats" id="dashStatsSummary"></div>
     </div>
   </aside>
 
-  <!-- ===== 中央カラム：タブでTASK/DAILY/STATUS/KPI/SKILL/ARCHIVEに切替 ===== -->
+  <!-- ===== 中央カラム：タブでTASK/DAILY/STATUS/ARCHIVEに切替 ===== -->
   <main>
     <nav id="nav">
       <button data-tab="tasks" class="active">TASK SYSTEM</button>
@@ -1260,8 +1220,6 @@
       <button data-tab="status">STATUS</button>
       <button data-tab="boss">BOSS EVENTS</button>
       <button data-tab="analysis">ANALYSIS</button>
-      <button data-tab="kpis">KPI TRACKER</button>
-      <button data-tab="skills">SKILL TREE</button>
       <button data-tab="docs">ARCHIVE</button>
     </nav>
 
@@ -1484,31 +1442,6 @@
       </div>
     </section>
 
-    <!-- KPI管理 -->
-    <section id="kpis">
-      <div class="panel">
-        <h2>KPI TRACKER</h2>
-        <div class="row">
-          <input id="kpiName" placeholder="KPI名（例：月間読書冊数）" maxlength="100">
-          <input id="kpiTarget" type="number" placeholder="目標値" min="1" style="max-width:110px">
-          <button class="btn" id="kpiAdd">ADD</button>
-        </div>
-        <div id="kpiList"></div>
-      </div>
-    </section>
-
-    <!-- スキル進捗 -->
-    <section id="skills">
-      <div class="panel">
-        <h2>SKILL PROGRESS</h2>
-        <div class="row">
-          <input id="skillName" placeholder="スキル名（例：英語、プログラミング）" maxlength="100">
-          <button class="btn" id="skillAdd">ADD</button>
-        </div>
-        <div id="skillList"></div>
-      </div>
-    </section>
-
     <!-- ドキュメント -->
     <section id="docs">
       <div id="docListView">
@@ -1566,14 +1499,6 @@
       </div>
     </section>
   </main>
-
-  <!-- ===== 右カラム：SYSTEM LOG ===== -->
-  <aside class="side-right">
-    <div class="panel">
-      <h2>COSMO LOG</h2>
-      <ul id="sysLog" class="log"></ul>
-    </div>
-  </aside>
 
 </div>
 
@@ -2858,17 +2783,12 @@ document.addEventListener('mouseover', e => {
 });
 
 /* ===== SYSTEM LOG（状態変化の記録） ===== */
+/* COSMO LOGパネルは整理により削除（演出用・非保存）。既存の全log()呼び出しは
+   そのまま生かし、記録はコンソールへ出す（デバッグ時に確認可能・UIコストゼロ） */
 const LOG_TAGS = { add: 'REG', lock: 'LOCK', run: 'RUN', done: 'CLEAR', del: 'DEL', info: 'SYS' };
-const MAX_LOG = 60;
 function log(type, message) {
-  const list = $('sysLog');
-  list.prepend(el('li', { className: 'log-entry ' + type },
-    el('span', { className: 'log-time', textContent: new Date().toTimeString().slice(0, 8) }),
-    el('span', { className: 'log-tag', textContent: LOG_TAGS[type] || 'SYS' }),
-    el('span', { className: 'log-msg', textContent: message })));
-  while (list.children.length > MAX_LOG) list.lastChild.remove();
+  console.log(`[COSMO ${LOG_TAGS[type] || 'SYS'}] ${message}`);
 }
-window.COSMOLog = log; /* 外部から書き込む場合の互換エイリアス */
 
 /* ===== UIモード切り替え =====
    state.ui.mode が唯一の真実。applyMode() は renderAll() から毎回呼ばれるため、
@@ -3180,73 +3100,9 @@ function renderTasks() {
   });
 }
 
-/* ===== KPIs ===== */
-$('kpiAdd').onclick = () => {
-  const name = $('kpiName').value.trim();
-  const target = parseFloat($('kpiTarget').value);
-  if (!name || !(target > 0)) return;
-  state.kpis.push({ id: uid(), name, target, current: 0 });
-  $('kpiName').value = ''; $('kpiTarget').value = '';
-  SFX.add();
-  save(); renderAll();
-};
-
-function kpiRow(k, editable) {
-  const pct = Math.min(100, Math.round(k.current / k.target * 100));
-  const row = el('div', { className: 'kpi-row' });
-  row.append(el('div', { className: 'kpi-head' },
-    el('span', { className: 'name', textContent: k.name }),
-    el('span', { className: 'nums', textContent: `${k.current} / ${k.target}（${pct}%）` })));
-  const fill = el('div', { className: barClass(pct) });
-  fill.style.width = pct + '%';
-  row.append(el('div', { className: 'bar' }, fill));
-  if (editable) {
-    const range = el('input', { type: 'range', min: 0, max: k.target, step: 1, value: k.current });
-    range.oninput = () => { k.current = parseFloat(range.value); save(); renderKpis(); };
-    const del = el('button', { className: 'small danger', textContent: '削除' });
-    del.onclick = () => { state.kpis = state.kpis.filter(x => x.id !== k.id); SFX.del(); save(); renderAll(); };
-    row.append(el('div', { className: 'kpi-controls' }, range, del));
-  }
-  return row;
-}
-
-function renderKpis() {
-  const box = $('kpiList');
-  box.replaceChildren();
-  if (!state.kpis.length) { box.append(el('div', { className: 'empty', textContent: 'KPIはまだありません' })); return; }
-  state.kpis.forEach(k => box.append(kpiRow(k, true)));
-}
-
-/* ===== Skills ===== */
-$('skillAdd').onclick = () => {
-  const name = $('skillName').value.trim();
-  if (!name) return;
-  state.skills.push({ id: uid(), name, level: 0 });
-  $('skillName').value = '';
-  SFX.add();
-  save(); renderAll();
-};
-
-function renderSkills() {
-  const box = $('skillList');
-  box.replaceChildren();
-  if (!state.skills.length) { box.append(el('div', { className: 'empty', textContent: 'スキルはまだありません' })); return; }
-  state.skills.forEach(s => {
-    const row = el('div', { className: 'skill-row' });
-    row.append(el('div', { className: 'kpi-head' },
-      el('span', { className: 'name', textContent: s.name }),
-      el('span', { className: 'nums', textContent: `Lv. ${s.level} / 100` })));
-    const fill = el('div', { className: barClass(s.level) });
-    fill.style.width = s.level + '%';
-    row.append(el('div', { className: 'bar' }, fill));
-    const range = el('input', { type: 'range', min: 0, max: 100, step: 5, value: s.level });
-    range.oninput = () => { s.level = parseInt(range.value, 10); save(); renderSkills(); };
-    const del = el('button', { className: 'small danger', textContent: '削除' });
-    del.onclick = () => { state.skills = state.skills.filter(x => x.id !== s.id); SFX.del(); save(); renderAll(); };
-    row.append(el('div', { className: 'kpi-controls' }, range, del));
-    box.append(row);
-  });
-}
+/* ===== KPI TRACKER / SKILL TREE は整理により削除（COSMO STATSの15ステータス・
+   各Tierラダーと役割が重複するため）。state.kpis/state.skillsのデータ自体は
+   後方互換のため保持され、Export/Importでも往復する（UIのみ廃止） ===== */
 
 /* ===== Docs ===== */
 $('docAdd').onclick = () => {
@@ -4777,13 +4633,6 @@ let lastShownLevel = null;
 /* ===== Dashboard (STATUS / ACTIVE TASKS / PROGRESS) ===== */
 function renderDashboard() {
   const { totalTasks, completedTasks } = state.stats;
-  const kpiAvg = state.kpis.length
-    ? Math.round(state.kpis.reduce((a, k) => a + Math.min(100, k.current / k.target * 100), 0) / state.kpis.length)
-    : 0;
-  const skillAvg = state.skills.length
-    ? Math.round(state.skills.reduce((a, s) => a + s.level, 0) / state.skills.length)
-    : 0;
-
   const stats = $('dashStats');
   stats.replaceChildren();
   [
@@ -4791,8 +4640,6 @@ function renderDashboard() {
     ['EXP', `${state.xp} / ${expRequired(state.level)}`],
     ['TOTAL EXP', state.totalXp],
     ['タスク完了', `${completedTasks} / ${totalTasks}`],
-    ['KPI平均達成率', kpiAvg + '%'],
-    ['スキル平均Lv', skillAvg],
     ['ドキュメント', state.docs.length + '件'],
   ].forEach(([label, value]) => {
     const valEl = el('div', { className: 'value', textContent: value });
@@ -4823,10 +4670,6 @@ function renderDashboard() {
     });
   }
 
-  const box = $('dashKpis');
-  box.replaceChildren();
-  if (!state.kpis.length) box.append(el('div', { className: 'empty', textContent: 'KPIはまだありません' }));
-  else state.kpis.slice(0, 5).forEach(k => box.append(kpiRow(k, false)));
 }
 
 /* ===== Init ===== */
@@ -5423,8 +5266,6 @@ function renderAll() {
   renderFoc();
   renderTodayDash();
   renderTasks();
-  renderKpis();
-  renderSkills();
   renderDocs();
   applyGlyphs(); // 状態駆動グリフドット（見出しのクラス付与）
 }
