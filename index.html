@@ -1304,6 +1304,29 @@
           <h2>SYSTEM CONSTRAINTS</h2>
           <div id="constraintsPanel"></div>
         </div>
+        <!-- CLOUD SYNC：非公開GitHub GistへのState同期（iPhone⇄Mac）。
+             トークンはstateと別キーで端末ローカル保存＝Export/同期ペイロードに含まれない -->
+        <div class="panel">
+          <h2>CLOUD SYNC — GIST</h2>
+          <div class="row"><input id="syncToken" type="password" placeholder="GitHub Personal Access Token（gist権限のみ）" autocomplete="off"></div>
+          <div class="row">
+            <input id="syncGistId" type="text" placeholder="Gist ID（下の新規作成を使えば自動入力）" autocomplete="off">
+            <button class="small" id="syncSaveCfg">設定保存</button>
+          </div>
+          <div class="row">
+            <button class="small" id="syncCreate">新規Gist作成（非公開）</button>
+            <button class="small" id="syncPush">PUSH</button>
+            <button class="small" id="syncPull">PULL（復元）</button>
+          </div>
+          <div class="row">
+            <label class="dq-train-item"><input type="checkbox" id="syncAuto"><span>保存のたび自動PUSH（4秒デバウンス）</span></label>
+          </div>
+          <div id="syncStatus"></div>
+          <p class="muted" style="margin-top:8px; line-height:1.6;">
+            仕組み：非公開Gistの cosmo_state.json に全データを保存。iPhone/Macそれぞれで同じトークンとGist IDを設定すれば、
+            どこからでもPUSH/PULLで同期できます。トークンはこの端末のlocalStorageにのみ保存され、同期データには含まれません。
+          </p>
+        </div>
         <!-- Phase10：バックアップ（§12-1・EXPORT/IMPORT） -->
         <div class="panel">
           <h2>DATA — BACKUP</h2>
@@ -2698,6 +2721,10 @@ function loadState() {
 function save() {
   computeStats(state);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  /* CLOUD SYNC連携：保存時刻を記録し（他端末との新旧比較用）、自動PUSHが有効なら予約する。
+     scheduleAutoPushは関数宣言のため巻き上げで常に到達可能・未設定時は何もしない */
+  localStorage.setItem('cosmo_saved_at', String(Date.now()));
+  scheduleAutoPush();
 }
 
 const state = loadState();
@@ -5214,21 +5241,147 @@ function importStateFromFile(file) {
     }
     /* 破壊的操作＝現データの全置換なので一呼吸置く（削除系と同じconfirmSheetパターン） */
     confirmSheet('IMPORTを実行すると、現在の全データがこのファイルの内容に置き換わります。よろしいですか？', () => {
-      Object.keys(state).forEach(k => delete state[k]); // stateはconst参照のため中身を丸ごと差し替える
-      Object.assign(state, next);
-      /* ARCHIVEの閲覧ビューが旧stateの文書を表示し続けないようリセット（stateが丸ごと変わるため） */
-      openDocId = null;
-      $('docReadView').style.display = 'none';
-      $('docListView').style.display = 'block';
-      save();
-      SFX.levelUp();
-      log('info', 'IMPORT完了 — バックアップからデータを復元しました');
+      applyImportedState(next);
       dataStatusMsg('IMPORT完了。データを復元しました。', false);
-      renderAll();
     });
   };
   reader.readAsText(file);
 }
+/* 正規化済みstateを現stateへ丸ごと適用する共通処理（IMPORTとCLOUD SYNCのPULLで共用） */
+function applyImportedState(next) {
+  Object.keys(state).forEach(k => delete state[k]); // stateはconst参照のため中身を丸ごと差し替える
+  Object.assign(state, next);
+  /* ARCHIVEの閲覧ビューが旧stateの文書を表示し続けないようリセット（stateが丸ごと変わるため） */
+  openDocId = null;
+  $('docReadView').style.display = 'none';
+  $('docListView').style.display = 'block';
+  save();
+  SFX.levelUp();
+  log('info', 'データを復元しました（IMPORT/PULL）');
+  renderAll();
+}
+/* ===== CLOUD SYNC（非公開GitHub Gist・iPhone⇄Mac同期） =====
+   設計：stateとは別のlocalStorageキー（cosmo_sync）にトークン等を保存する。
+   これによりEXPORTファイルにも同期ペイロード（Gist）にもトークンは絶対に含まれない。
+   ペイロードは { savedAt, state } のラッパー形式。PULLはIMPORTと同じ
+   normalizeState→confirmSheet→applyImportedState経路＝壊れたデータは入れない。 */
+const SYNC_KEY = 'cosmo_sync';
+const SYNC_FILE = 'cosmo_state.json';
+let syncCfg = (function () {
+  try {
+    const c = JSON.parse(localStorage.getItem(SYNC_KEY)) || {};
+    return { token: typeof c.token === 'string' ? c.token : '', gistId: typeof c.gistId === 'string' ? c.gistId : '', auto: c.auto === true };
+  } catch (e) { return { token: '', gistId: '', auto: false }; }
+})();
+function saveSyncCfg() { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); }
+function syncStatusMsg(text, isError) {
+  const box = $('syncStatus');
+  box.replaceChildren(el('div', { className: 'alert-banner' + (isError ? ' danger' : ''), textContent: text }));
+}
+function gistHeaders() {
+  return { 'Authorization': 'Bearer ' + syncCfg.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' };
+}
+function syncPayload() { return JSON.stringify({ savedAt: Number(localStorage.getItem('cosmo_saved_at')) || Date.now(), state }); }
+/* 新規Gist作成（非公開）→ Gist IDを設定に保存 */
+async function syncCreateGist() {
+  if (!syncCfg.token) { syncStatusMsg('先にトークンを入力して「設定保存」してください。', true); return; }
+  syncStatusMsg('Gistを作成中…', false);
+  try {
+    const res = await fetch('https://api.github.com/gists', {
+      method: 'POST', headers: gistHeaders(),
+      body: JSON.stringify({ description: 'COSMO app state（非公開・自動同期用）', public: false, files: { [SYNC_FILE]: { content: syncPayload() } } })
+    });
+    if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です（gist権限を確認）' : `HTTP ${res.status}`);
+    const data = await res.json();
+    syncCfg.gistId = data.id;
+    saveSyncCfg();
+    $('syncGistId').value = data.id;
+    SFX.complete();
+    log('info', 'CLOUD SYNC：新規Gist作成＋初回PUSH完了');
+    syncStatusMsg(`Gist作成＋初回PUSH完了（ID: ${data.id}）。iPhone側にも同じトークンとこのIDを設定してください。`, false);
+  } catch (e) { SFX.denied(); syncStatusMsg('Gist作成に失敗：' + e.message, true); }
+}
+async function syncPush(silent) {
+  if (!syncCfg.token || !syncCfg.gistId) { if (!silent) syncStatusMsg('トークンとGist IDを設定してください（新規ならGist作成ボタン）。', true); return; }
+  if (!silent) syncStatusMsg('PUSH中…', false);
+  try {
+    const res = await fetch('https://api.github.com/gists/' + syncCfg.gistId, {
+      method: 'PATCH', headers: gistHeaders(),
+      body: JSON.stringify({ files: { [SYNC_FILE]: { content: syncPayload() } } })
+    });
+    if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です' : (res.status === 404 ? 'Gistが見つかりません（IDを確認）' : `HTTP ${res.status}`));
+    log('info', 'CLOUD SYNC：PUSH完了');
+    syncStatusMsg('PUSH完了（' + new Date().toLocaleTimeString('ja-JP') + '）', false);
+  } catch (e) {
+    log('info', 'CLOUD SYNC：PUSH失敗 ' + e.message);
+    if (!silent) { SFX.denied(); syncStatusMsg('PUSH失敗：' + e.message, true); }
+    else syncStatusMsg('自動PUSH失敗：' + e.message + '（データはこの端末に保存済み）', true);
+  }
+}
+/* リモートのペイロードを取得（truncated時はraw_urlへフォールバック） */
+async function syncFetchRemote() {
+  const res = await fetch('https://api.github.com/gists/' + syncCfg.gistId, { headers: gistHeaders() });
+  if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です' : (res.status === 404 ? 'Gistが見つかりません' : `HTTP ${res.status}`));
+  const data = await res.json();
+  const f = data.files && data.files[SYNC_FILE];
+  if (!f) throw new Error(`Gist内に ${SYNC_FILE} がありません`);
+  let content = f.content;
+  if (f.truncated) content = await (await fetch(f.raw_url)).text();
+  const parsed = JSON.parse(content);
+  /* ラッパー形式 {savedAt, state} と素のstate両対応 */
+  return (parsed && typeof parsed === 'object' && parsed.state && typeof parsed.state === 'object')
+    ? { savedAt: Number(parsed.savedAt) || 0, state: parsed.state }
+    : { savedAt: 0, state: parsed };
+}
+async function syncPull() {
+  if (!syncCfg.token || !syncCfg.gistId) { syncStatusMsg('トークンとGist IDを設定してください。', true); return; }
+  syncStatusMsg('PULL中…', false);
+  let next = null;
+  try {
+    const remote = await syncFetchRemote();
+    if (!remote.state || typeof remote.state !== 'object' || Array.isArray(remote.state)) throw new Error('stateオブジェクトではありません');
+    next = normalizeState(remote.state); // IMPORTと同じ防御的正規化
+  } catch (e) { SFX.denied(); syncStatusMsg('PULL失敗：' + e.message + '（既存データは変更されていません）', true); return; }
+  confirmSheet('PULLを実行すると、現在の全データがクラウドの内容に置き換わります。よろしいですか？', () => {
+    applyImportedState(next);
+    syncStatusMsg('PULL完了。クラウドのデータを復元しました。', false);
+  });
+}
+/* 自動PUSH（save()から呼ばれる・4秒デバウンス・設定済み時のみ） */
+let autoPushTimer = null;
+function scheduleAutoPush() {
+  if (!syncCfg.auto || !syncCfg.token || !syncCfg.gistId) return;
+  clearTimeout(autoPushTimer);
+  autoPushTimer = setTimeout(() => syncPush(true), 4000);
+}
+/* 起動時：設定済みならリモートの新旧を確認し、リモートが新しければPULLを提案（自動適用はしない） */
+async function syncCheckOnLoad() {
+  if (!syncCfg.token || !syncCfg.gistId) return;
+  try {
+    const remote = await syncFetchRemote();
+    const localAt = Number(localStorage.getItem('cosmo_saved_at')) || 0;
+    if (remote.savedAt > localAt) {
+      syncStatusMsg(`クラウドに新しいデータがあります（${new Date(remote.savedAt).toLocaleString('ja-JP')} 保存・他端末の更新）。PULLで取り込めます。`, false);
+      log('info', 'CLOUD SYNC：リモートの方が新しい（PULL推奨）');
+    }
+  } catch (e) { /* 起動時チェックは静かに失敗（オフライン等） */ }
+}
+/* 配線（静的要素・1度だけ）＋設定値の復元 */
+$('syncToken').value = syncCfg.token;
+$('syncGistId').value = syncCfg.gistId;
+$('syncAuto').checked = syncCfg.auto;
+$('syncSaveCfg').onclick = () => {
+  syncCfg.token = $('syncToken').value.trim();
+  syncCfg.gistId = $('syncGistId').value.trim();
+  saveSyncCfg();
+  SFX.add();
+  syncStatusMsg('同期設定を保存しました（この端末のみ）。', false);
+};
+$('syncAuto').addEventListener('change', () => { syncCfg.auto = $('syncAuto').checked; saveSyncCfg(); SFX.toggle(); });
+$('syncCreate').onclick = syncCreateGist;
+$('syncPush').onclick = () => syncPush(false);
+$('syncPull').onclick = syncPull;
+
 $('exportBtn').onclick = exportState;
 $('importBtn').onclick = () => $('importFile').click();
 $('importFile').addEventListener('change', () => {
@@ -5345,6 +5498,7 @@ save(); // 正規化・移行後の状態を cosmo_state へ丸ごと保存
 /* UI-2：モバイルで起動したら初期タブはTODAY（毎日開く画面が最短距離に） */
 if (state.ui.mode === 'mobile') activateSection('daily');
 renderAll();
+syncCheckOnLoad(); // CLOUD SYNC：他端末の更新が新しければPULLを提案（非同期・失敗は静かに無視）
 log('info', 'COSMO SYSTEM ONLINE — データ同期完了');
 </script>
 </body>
