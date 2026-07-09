@@ -495,11 +495,6 @@
     background: repeating-linear-gradient(90deg,
       transparent 0 8px, var(--panel) 8px 10px);
   }
-  .kpi-row, .skill-row {
-    padding: 12px 4px;
-    border-bottom: 1px solid rgba(245, 245, 245, .09);
-  }
-  .kpi-row:last-child, .skill-row:last-child { border-bottom: none; }
   .kpi-head {
     display: flex;
     justify-content: space-between;
@@ -515,7 +510,6 @@
     white-space: nowrap;
     text-shadow: 0 0 6px rgba(245, 245, 245, .4);
   }
-  .kpi-controls { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
   input[type="range"] {
     flex: 1;
     padding: 0;
@@ -1065,10 +1059,9 @@
     padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); /* ボトムバー分の余白 */
   }
   /* モバイルは「アクティブなビュー」だけを見せる（asideはグループ別に出し分け） */
-  body.mode-mobile .side-left,
-
+  body.mode-mobile .side-left { display: none; }
   body.mode-mobile.mg-today .side-left { display: grid; }   /* TODAYはダッシュボード要約を出す */
-  /* トップnavはSYSグループ内でのみ表示（Task/KPI/Skill/Archiveの切替用） */
+  /* トップnavはSYSグループ内でのみ表示（Task/Archiveの切替用） */
   body.mode-mobile #nav { display: none; }
   body.mode-mobile.mg-sys #nav { display: flex; }
   body.mode-mobile #nav button[data-tab="daily"],
@@ -2724,11 +2717,15 @@ function loadState() {
 }
 
 /* state全体を丸ごと保存（唯一の保存経路） */
+/* 起動処理中はfalse：起動時の正規化保存で保存時刻を進めたり自動PUSHを予約したりしない
+   （進めると他端末の新しいデータより「新しい」ことになり、起動しただけで上書き事故が起きる） */
+let initDone = false;
 function save() {
   computeStats(state);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  /* CLOUD SYNC連携：保存時刻を記録し（他端末との新旧比較用）、自動PUSHが有効なら予約する。
-     scheduleAutoPushは関数宣言のため巻き上げで常に到達可能・未設定時は何もしない */
+  if (!initDone) return;
+  /* CLOUD SYNC連携：ユーザー操作による保存のみ時刻を記録し（他端末との新旧比較用）、
+     自動PUSHが有効なら予約する。scheduleAutoPushは関数宣言のため巻き上げで常に到達可能 */
   localStorage.setItem('cosmo_saved_at', String(Date.now()));
   scheduleAutoPush();
 }
@@ -2884,7 +2881,7 @@ document.querySelectorAll('.panel > h2').forEach(h => {
 /* ===== UI-2 モバイルナビ：ボトムタブ ⇄ 既存セクションの写像 =====
    5グループへ集約：TODAY→daily / STATUS→status / BOSS→boss /
    ANALYSIS→analysis / SYS→tasks(＋kpis/skills/docsをトップnavで切替) */
-const SYS_SECTIONS = ['tasks', 'kpis', 'skills', 'docs'];
+const SYS_SECTIONS = ['tasks', 'docs'];
 function activateSection(id) {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('active', s.id === id));
@@ -5276,8 +5273,9 @@ const SYNC_FILE = 'cosmo_state.json';
 let syncCfg = (function () {
   try {
     const c = JSON.parse(localStorage.getItem(SYNC_KEY)) || {};
-    return { token: typeof c.token === 'string' ? c.token : '', gistId: typeof c.gistId === 'string' ? c.gistId : '', auto: c.auto === true };
-  } catch (e) { return { token: '', gistId: '', auto: false }; }
+    return { token: typeof c.token === 'string' ? c.token : '', gistId: typeof c.gistId === 'string' ? c.gistId : '', auto: c.auto === true,
+             lastSyncedAt: Number(c.lastSyncedAt) || 0 }; // 最後に同期(PUSH/PULL)したリモートsavedAt＝競合検出の基準
+  } catch (e) { return { token: '', gistId: '', auto: false, lastSyncedAt: 0 }; }
 })();
 function saveSyncCfg() { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); }
 function syncStatusMsg(text, isError) {
@@ -5300,6 +5298,7 @@ async function syncCreateGist() {
     if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です（gist権限を確認）' : `HTTP ${res.status}`);
     const data = await res.json();
     syncCfg.gistId = data.id;
+    syncCfg.lastSyncedAt = Number(localStorage.getItem('cosmo_saved_at')) || Date.now();
     saveSyncCfg();
     $('syncGistId').value = data.id;
     SFX.complete();
@@ -5311,18 +5310,38 @@ async function syncPush(silent) {
   if (!syncCfg.token || !syncCfg.gistId) { if (!silent) syncStatusMsg('トークンとGist IDを設定してください（新規ならGist作成ボタン）。', true); return; }
   if (!silent) syncStatusMsg('PUSH中…', false);
   try {
-    const res = await fetch('https://api.github.com/gists/' + syncCfg.gistId, {
-      method: 'PATCH', headers: gistHeaders(),
-      body: JSON.stringify({ files: { [SYNC_FILE]: { content: syncPayload() } } })
-    });
-    if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です' : (res.status === 404 ? 'Gistが見つかりません（IDを確認）' : `HTTP ${res.status}`));
-    log('info', 'CLOUD SYNC：PUSH完了');
-    syncStatusMsg('PUSH完了（' + new Date().toLocaleTimeString('ja-JP') + '）', false);
+    /* 上書き事故防止（楽観的競合検出）：前回同期以降にリモートが他端末で更新されていたら、
+       自動PUSHは中止して知らせる。手動PUSHは確認の上で上書きできる */
+    const remote = await syncFetchRemote().catch(() => null);
+    if (remote && syncCfg.lastSyncedAt && remote.savedAt > syncCfg.lastSyncedAt) {
+      if (silent) {
+        syncStatusMsg('自動PUSH中止：クラウドに他端末の更新があります。PULLで取り込むか、手動PUSHで上書きしてください。', true);
+        log('info', 'CLOUD SYNC：自動PUSH中止（リモートに他端末の更新）');
+        return;
+      }
+      confirmSheet('クラウドには他端末の新しい更新があります。この端末の内容で上書きしますか？（取り込みたい場合はキャンセル→PULL）',
+        () => syncPatch(false));
+      return;
+    }
+    await syncPatch(silent);
   } catch (e) {
     log('info', 'CLOUD SYNC：PUSH失敗 ' + e.message);
     if (!silent) { SFX.denied(); syncStatusMsg('PUSH失敗：' + e.message, true); }
     else syncStatusMsg('自動PUSH失敗：' + e.message + '（データはこの端末に保存済み）', true);
   }
+}
+/* 実際のPATCH（成功時にlastSyncedAt=今回書いたsavedAtを記録） */
+async function syncPatch(silent) {
+  const savedAt = Number(localStorage.getItem('cosmo_saved_at')) || Date.now();
+  const res = await fetch('https://api.github.com/gists/' + syncCfg.gistId, {
+    method: 'PATCH', headers: gistHeaders(),
+    body: JSON.stringify({ files: { [SYNC_FILE]: { content: syncPayload() } } })
+  });
+  if (!res.ok) throw new Error(res.status === 401 ? 'トークンが無効です' : (res.status === 404 ? 'Gistが見つかりません（IDを確認）' : `HTTP ${res.status}`));
+  syncCfg.lastSyncedAt = savedAt;
+  saveSyncCfg();
+  log('info', 'CLOUD SYNC：PUSH完了');
+  syncStatusMsg('PUSH完了（' + new Date().toLocaleTimeString('ja-JP') + '）', false);
 }
 /* リモートのペイロードを取得（truncated時はraw_urlへフォールバック） */
 async function syncFetchRemote() {
@@ -5332,7 +5351,11 @@ async function syncFetchRemote() {
   const f = data.files && data.files[SYNC_FILE];
   if (!f) throw new Error(`Gist内に ${SYNC_FILE} がありません`);
   let content = f.content;
-  if (f.truncated) content = await (await fetch(f.raw_url)).text();
+  if (f.truncated) {
+    const rawRes = await fetch(f.raw_url);
+    if (!rawRes.ok) throw new Error(`HTTP ${rawRes.status}（本文の取得に失敗）`);
+    content = await rawRes.text();
+  }
   const parsed = JSON.parse(content);
   /* ラッパー形式 {savedAt, state} と素のstate両対応 */
   return (parsed && typeof parsed === 'object' && parsed.state && typeof parsed.state === 'object')
@@ -5342,14 +5365,22 @@ async function syncFetchRemote() {
 async function syncPull() {
   if (!syncCfg.token || !syncCfg.gistId) { syncStatusMsg('トークンとGist IDを設定してください。', true); return; }
   syncStatusMsg('PULL中…', false);
-  let next = null;
+  let next = null, pulledSavedAt = 0;
   try {
     const remote = await syncFetchRemote();
     if (!remote.state || typeof remote.state !== 'object' || Array.isArray(remote.state)) throw new Error('stateオブジェクトではありません');
+    pulledSavedAt = remote.savedAt;
     next = normalizeState(remote.state); // IMPORTと同じ防御的正規化
   } catch (e) { SFX.denied(); syncStatusMsg('PULL失敗：' + e.message + '（既存データは変更されていません）', true); return; }
   confirmSheet('PULLを実行すると、現在の全データがクラウドの内容に置き換わります。よろしいですか？', () => {
     applyImportedState(next);
+    /* PULLはリモートに対して読み取り専用：保存時刻はリモートのsavedAtを採用し、
+       applyImportedState内のsave()が予約した自動PUSHを取り消す（同一内容の
+       エコーPUSHで他端末に偽の「新しいデータあり」を出さない・競合窓を作らない） */
+    clearTimeout(autoPushTimer); autoPushTimer = null;
+    localStorage.setItem('cosmo_saved_at', String(pulledSavedAt || Date.now()));
+    syncCfg.lastSyncedAt = pulledSavedAt || Date.now();
+    saveSyncCfg();
     syncStatusMsg('PULL完了。クラウドのデータを復元しました。', false);
   });
 }
@@ -5360,6 +5391,20 @@ function scheduleAutoPush() {
   clearTimeout(autoPushTimer);
   autoPushTimer = setTimeout(() => syncPush(true), 4000);
 }
+/* 背景化・タブ非表示の瞬間に保留中の自動PUSHを即時発射（iPhoneで閉じた直後の取りこぼし対策）。
+   小さいペイロードはkeepaliveでアンロード後も送信継続。鮮度チェックは省略（時間がないため）＝
+   次回起動時の競合検出でカバーする */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden' || !autoPushTimer) return;
+  clearTimeout(autoPushTimer); autoPushTimer = null;
+  try {
+    const body = JSON.stringify({ files: { [SYNC_FILE]: { content: syncPayload() } } });
+    fetch('https://api.github.com/gists/' + syncCfg.gistId, {
+      method: 'PATCH', headers: gistHeaders(), body, keepalive: body.length < 60000
+    }).catch(() => {});
+  } catch (e) { /* 送れなくても次回の競合検出で守られる */ }
+});
+
 /* 起動時：設定済みならリモートの新旧を確認し、リモートが新しければPULLを提案（自動適用はしない） */
 async function syncCheckOnLoad() {
   if (!syncCfg.token || !syncCfg.gistId) return;
@@ -5369,6 +5414,10 @@ async function syncCheckOnLoad() {
     if (remote.savedAt > localAt) {
       syncStatusMsg(`クラウドに新しいデータがあります（${new Date(remote.savedAt).toLocaleString('ja-JP')} 保存・他端末の更新）。PULLで取り込めます。`, false);
       log('info', 'CLOUD SYNC：リモートの方が新しい（PULL推奨）');
+    } else if (syncCfg.lastSyncedAt && remote.savedAt > syncCfg.lastSyncedAt && localAt > syncCfg.lastSyncedAt) {
+      /* 前回同期以降に両端末とも更新＝競合。自動では解決しない（自己申告の原則） */
+      syncStatusMsg('両方の端末に更新があります（競合）。EXPORTでバックアップ後、正としたい側でPUSH（確認つき上書き）するか、PULLで取り込んでください。', true);
+      log('info', 'CLOUD SYNC：競合検出（両側更新）');
     }
   } catch (e) { /* 起動時チェックは静かに失敗（オフライン等） */ }
 }
@@ -5504,6 +5553,7 @@ save(); // 正規化・移行後の状態を cosmo_state へ丸ごと保存
 /* UI-2：モバイルで起動したら初期タブはTODAY（毎日開く画面が最短距離に） */
 if (state.ui.mode === 'mobile') activateSection('daily');
 renderAll();
+initDone = true; // ここから先のsave()はユーザー操作＝保存時刻の更新と自動PUSHを解禁
 syncCheckOnLoad(); // CLOUD SYNC：他端末の更新が新しければPULLを提案（非同期・失敗は静かに無視）
 /* PWA：Service Worker登録（https配信＝GitHub Pages等でのみ有効。
    ローカル開発ではキャッシュが編集の妨げになるため登録しない） */

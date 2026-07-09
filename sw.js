@@ -30,8 +30,12 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(e.request)
       .then(res => {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, copy));
+        /* 正常レスポンスのみキャッシュ（デプロイ中の404等でプリキャッシュ済みの
+           正常なシェルを壊さない＝オフライン起動の破損防止） */
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(e.request, copy));
+        }
         return res;
       })
       .catch(() =>
