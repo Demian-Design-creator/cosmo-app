@@ -1,0 +1,22 @@
+# ===== 個人文書（公開リポジトリに含めない） =====
+# ロードマップ・進行設計・個人メモはローカル専用（GitHub Pagesは公開のため）
+COSMO DEV ROADMAP.md
+COSMO Book Lap System.md
+COSMO Guitar Progression v2.md
+COSMO_Illustration_Progression_v2.md
+COSMO Compose Progression v1.md
+COSMO Compose Progression v2.md
+初期情報_of_app/
+ギター.txt
+ピアノ.txt
+ベース.txt
+知能.txt
+*プロンプト.txt
+
+# ===== 生成物・OSごみ =====
+.DS_Store
+DotGothic16,Noto_Music.zip
+DotGothic16,Noto_Music/
+
+# ===== ローカル設定 =====
+.claude/settings.local.json

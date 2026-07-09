@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mcos",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["/private/tmp/cosmo-preview/serve.py"],
+      "port": 8642
+    },
+    {
+      "name": "mcos-preview",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["/private/tmp/cosmo-preview/serve_env.py"],
+      "autoPort": true
+    }
+  ]
+}
