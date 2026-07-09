@@ -1,0 +1,16 @@
+{
+  "name": "COSMO — 人生OSダッシュボード",
+  "short_name": "COSMO",
+  "description": "音楽キャリア×認知最適化のRPG風ライフ管理（MCOS Life RPG OS Master v4実装）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -3,11 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- UI-2：ホーム画面追加でフルスクリーンの独立アプリとして起動（本格PWA化はPhase 11以降） -->
+<!-- PWA：ホーム画面追加でフルスクリーンの独立アプリとして起動（iPhone/Mac共用） -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="COSMO">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0a0a0a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <title>COSMO — 人生OSダッシュボード</title>
 <style>
   /* ドットマトリクス書体（DotGothic16）をローカル同梱で自己ホスト。
@@ -5499,6 +5503,11 @@ save(); // 正規化・移行後の状態を cosmo_state へ丸ごと保存
 if (state.ui.mode === 'mobile') activateSection('daily');
 renderAll();
 syncCheckOnLoad(); // CLOUD SYNC：他端末の更新が新しければPULLを提案（非同期・失敗は静かに無視）
+/* PWA：Service Worker登録（https配信＝GitHub Pages等でのみ有効。
+   ローカル開発ではキャッシュが編集の妨げになるため登録しない） */
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 log('info', 'COSMO SYSTEM ONLINE — データ同期完了');
 </script>
 </body>
