@@ -207,8 +207,10 @@
     letter-spacing: 2px;
     color: var(--muted);
   }
-  /* Phase10：実装元仕様の小さな明記（§12-3・.cosmo-tipと同系の控えめ表示） */
+  /* Phase10：実装元仕様の小さな明記（§12-3・.cosmo-tipと同系の控えめ表示）。
+     モバイルはヘッダーの縦圧縮を優先して非表示 */
   header .sub.credit { font-size: 9px; letter-spacing: 1px; opacity: .7; }
+  body.mode-mobile .sub.credit { display: none; }
   .mode-btn {
     margin-left: auto;
     font-family: var(--mono);
