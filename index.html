@@ -94,6 +94,8 @@
   #cosmoBg {
     position: fixed;
     inset: 0;
+    width: 100%;   /* 表示寸法はCSSで常にビューポートに固定（width/height属性は描画解像度のみ） */
+    height: 100%;
     z-index: 0;
     pointer-events: none;
     opacity: .12;
@@ -920,6 +922,34 @@
     margin-bottom: 10px;
   }
 
+  /* ===== EXPトースト（即時フィードバック・保存しない演出） ===== */
+  .xp-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    z-index: 60;
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: 2px;
+    white-space: nowrap;
+    color: var(--cyan-hi);
+    background: rgba(14, 14, 16, .92);
+    border: 1px solid var(--line);
+    box-shadow: var(--glow);
+    padding: 8px 16px;
+    pointer-events: none;
+    animation: xpToastIn 1.6s ease-out forwards;
+  }
+  .xp-toast.level { color: var(--yellow); border-color: rgba(232, 210, 122, .5); }
+  body.mode-mobile .xp-toast { bottom: calc(76px + env(safe-area-inset-bottom)); } /* ボトムタブの直上 */
+  @keyframes xpToastIn {
+    0% { opacity: 0; transform: translate(-50%, 12px); }
+    12% { opacity: 1; transform: translate(-50%, 0); }
+    75% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -14px); }
+  }
+
   /* ===== Boss Event Calendar（Phase 6） =====
      既存の配色（--red/--yellow/--cyan）とalert-bannerを再利用し新しい配色は増やさない。 */
   .boss-add { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -1013,6 +1043,7 @@
   .bottom-tabs { display: none; }
   body.mode-mobile .bottom-tabs {
     display: grid;
+    margin: 0; /* 汎用nav{margin-bottom:14px}の継承を解除＝画面最下部にきっちり接地 */
     grid-template-columns: repeat(5, 1fr);
     position: fixed;
     left: 0; right: 0; bottom: 0;
@@ -1050,7 +1081,8 @@
   /* ===== UIモード（state.ui.mode で body クラスを切替） =====
      Desktop Mode: 既定の3カラムグリッド
      Mobile Mode : 1カラム・ボトムタブで単一ビュー表示（毎日使うアプリ形） */
-  body.mode-mobile { overflow-x: hidden; } /* 横スクロールを発生させない */
+  html { overflow-x: hidden; } /* 何かがはみ出してもページの横パンは発生させない */
+  body.mode-mobile { overflow-x: hidden; }
   body.mode-mobile header { padding-top: calc(14px + env(safe-area-inset-top)); }
   body.mode-mobile .hud {
     grid-template-columns: 1fr;
@@ -1058,9 +1090,12 @@
     max-width: none;
     padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); /* ボトムバー分の余白 */
   }
-  /* モバイルは「アクティブなビュー」だけを見せる（asideはグループ別に出し分け） */
+  /* モバイルは「アクティブなビュー」だけを見せる（asideはグループ別に出し分け）。
+     ダッシュボード（レベル/EXP/今日のstatus/STATS SUMMARY）はSTATUSタブの先頭へスタック表示
+     （TODAYタブはDaily Questに専念） */
   body.mode-mobile .side-left { display: none; }
-  body.mode-mobile.mg-today .side-left { display: grid; }   /* TODAYはダッシュボード要約を出す */
+  body.mode-mobile.mg-status .side-left { display: grid; }
+  body.mode-mobile.mg-status .hud { grid-template-areas: "left" "main"; } /* ダッシュボードを先頭に */
   /* トップnavはSYSグループ内でのみ表示（Task/Archiveの切替用） */
   body.mode-mobile #nav { display: none; }
   body.mode-mobile.mg-sys #nav { display: flex; }
@@ -1737,6 +1772,13 @@ const MVD_SLOT_IDS = ['hanon', 'unit', 'compose']; // MVD＝最小実行版：Ha
 const MVD_MINUTES = 10;                            // MVD時は各10分（Master v4 §11）
 const RECOVERY_CHOICES = ['楽器5分', '歌詞メモ', '完全休養'];
 const RED_TIER_LIMIT = 90;                         // 🔴合計の1日上限（分）
+/* Daily Quest等の即時EXP：スロット完了・睡眠入力・回復選択・全達成ボーナス。
+   二重加算防止＝dailyLogエントリのxpAwarded（その日の付与済みID）で1日1回のみ。
+   チェックを外しても返還しない（完了タスク削除でEXPが戻らないのと同じ扱い） */
+const DQ_SLOT_XP = { R: 20, Y: 12, G: 8 };  // ティア（集中負荷）に応じた基本EXP
+const DQ_SLEEP_XP = 10;                     // 睡眠時間の入力（その日の初回のみ）
+const DQ_RECOVERY_XP = 12;                  // RECOVERYの回復クエスト選択（初回のみ）
+const DQ_ALL_BONUS_XP = 30;                 // 全クエスト達成ボーナス（questLoggedCompleteで1日1回）
 
 /* ===== Boss Event Calendar 定義（Phase6・Master v4 §15 そのまま） =====
    締切イベントのカレンダー。既存の prerequisiteId/isLocked 機構を再利用し、
@@ -2381,17 +2423,31 @@ const levelEfficiency = level => 1 + level / 80;
 const expRequired = level => Math.round(120 * Math.pow(level, 1.6));
 
 /* 唯一のEXP加算経路。余剰EXPを繰り越しながら1レベルずつ処理する */
-function awardCompletionXp(multiplier) {
-  const amount = Math.round(BASE_XP.COMPLETE * (multiplier || 1) * levelEfficiency(state.level));
+/* 汎用EXP付与（唯一の加算経路）：レベル効率を掛け、レベルアップ判定まで行い、
+   トーストで即時フィードバックする。戻り値は実際の加算量 */
+function awardXp(rawAmount) {
+  const amount = Math.round(rawAmount * levelEfficiency(state.level));
   state.xp += amount;
   state.totalXp += amount;
+  let leveled = false;
   while (state.xp >= expRequired(state.level)) {
     state.xp -= expRequired(state.level);
     state.level += 1;
+    leveled = true;
     log('info', `LEVEL UP (COSMO SYSTEM) — Lv.${state.level} 到達`);
-    SFX.levelUp();
   }
+  if (leveled) SFX.levelUp();
+  xpToast(leveled ? `+${amount} EXP — LEVEL UP! Lv.${state.level}` : `+${amount} EXP`, leveled);
   return amount;
+}
+function awardCompletionXp(multiplier) {
+  return awardXp(BASE_XP.COMPLETE * (multiplier || 1));
+}
+/* EXP獲得の即時フィードバック（表示のみ・stateに保存しない） */
+function xpToast(text, emphasize) {
+  const t = el('div', { className: 'xp-toast' + (emphasize ? ' level' : ''), textContent: text });
+  document.body.append(t);
+  setTimeout(() => t.remove(), 1600);
 }
 
 /* ===== 正規化（旧形式の移行・欠損データ対策） =====
@@ -2502,7 +2558,8 @@ function normalizeDailyEntry(e) {
     questLoggedComplete: e.questLoggedComplete === true,
     meditationDone: e.meditationDone === true,
     recoveryChoice: RECOVERY_CHOICES.includes(e.recoveryChoice) ? e.recoveryChoice : null,
-    sleepOverride: e.sleepOverride === true // Phase7：睡眠赤色警報時に🔴を「それでも進める」上書きしたか
+    sleepOverride: e.sleepOverride === true, // Phase7：睡眠赤色警報時に🔴を「それでも進める」上書きしたか
+    xpAwarded: Array.isArray(e.xpAwarded) ? e.xpAwarded.filter(x => typeof x === 'string') : [] // 即時EXPの付与済みID（1日1回の担保）
   };
 }
 function normalizeDailyLog(p) {
@@ -3688,6 +3745,7 @@ function dqCheckCompletion() {
     e.questLoggedComplete = true;
     SFX.complete();
     log('done', `本日のクエスト完了（${e.mode}モード）`);
+    awardXp(DQ_ALL_BONUS_XP); // 全達成ボーナス（questLoggedCompleteが1日1回を担保）
   }
 }
 
@@ -3742,7 +3800,13 @@ function renderDailyQuest() {
       const btn = el('button', { className: 'small' + (selected ? ' active' : ''), textContent: selected ? '選択中' : '選択' });
       btn.onclick = () => {
         entry.recoveryChoice = selected ? null : c;
-        if (!selected) SFX.add();
+        if (!selected) {
+          SFX.add();
+          if (!entry.xpAwarded.includes('recovery')) { // その日初回の選択のみ
+            entry.xpAwarded.push('recovery');
+            awardXp(DQ_RECOVERY_XP);
+          }
+        }
         dqCheckCompletion(); save(); renderAll();
       };
       li.append(el('span', { className: 'tier-dot tier-G' }), el('div', { className: 'grow', textContent: c }), btn);
@@ -3756,8 +3820,17 @@ function renderDailyQuest() {
       const li = el('li', { className: (checked ? 'done' : '') + (rBlocked ? ' dq-blocked' : '') });
       const cb = el('input', { type: 'checkbox', checked, disabled: rBlocked });
       cb.onchange = () => {
-        if (cb.checked) { if (!entry.done.includes(slot.id)) entry.done.push(slot.id); SFX.add(); }
-        else entry.done = entry.done.filter(x => x !== slot.id);
+        if (cb.checked) {
+          if (!entry.done.includes(slot.id)) entry.done.push(slot.id);
+          SFX.add();
+          /* 即時EXP：その日そのスロット初回のみ（外して再チェックでも再加算しない） */
+          if (!entry.xpAwarded.includes(slot.id)) {
+            entry.xpAwarded.push(slot.id);
+            awardXp(DQ_SLOT_XP[slot.tier] || DQ_SLOT_XP.G);
+          }
+        } else {
+          entry.done = entry.done.filter(x => x !== slot.id);
+        }
         dqCheckCompletion(); save(); renderAll();
       };
       const info = el('button', { className: 'small' + (dqInfoOpen.has(slot.id) ? ' active' : ''), textContent: 'WHY' });
@@ -4900,6 +4973,10 @@ function renderDqSleep() {
       const h = Number(v);
       if (!isFinite(h) || h < 0) return;
       state.sleepLog[key] = Math.min(SLEEP_INPUT_MAX, h);
+      if (!entry.xpAwarded.includes('sleep')) { // 睡眠記録EXP：その日初回のみ（値の修正では再加算しない）
+        entry.xpAwarded.push('sleep');
+        awardXp(DQ_SLEEP_XP);
+      }
     }
     save(); renderAll();
   };
@@ -5487,8 +5564,9 @@ function renderAll() {
   let particles = [];
 
   function resize() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    /* innerWidthはiOS等で一時的に不正確な値を返すことがある。実レイアウト幅を使う */
+    canvas.width = document.documentElement.clientWidth;
+    canvas.height = document.documentElement.clientHeight;
     const count = Math.round((canvas.width * canvas.height) / 22000);
     particles = Array.from({ length: count }, spawn);
   }
